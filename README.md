@@ -403,6 +403,70 @@ provides faster random access.
 
 </details>
 
+### **raBWT**
+
+The BWT transform implemented using radix-256 sort and hashing,
+i.e. not how it is typically computed. Reasonably fast but with a huge
+peak memory footprint of $`(1+4+16)n`$ bytes. That can probably
+reduced at the cost of some performance, for example 16-bit hash
+values instead of 32, re-compute hash values when needed, store the
+genome with 4 bits per bp instead of 8 would give $`(0.5 +
+12)n`$. With in-place radix sort it would go down to $`6.5n`$.
+
+The program is just a toy and does not even allow you to specify a
+fasta file to run on (it uses randomly generated data).
+
+Timings
+
+| Genome size | raBWA [s] |
+|-------------|-----------|
+| 10M         | 2.2       |
+| 20M         | 5.5       |
+| 100M        | 17        |
+| 200M        | 23        |
+| 1G          | 111       |
+| 2G          | 370       |
+
+<details><summary>Example output</summary>
+
+``` shell
+$ make OPT=1 raBWA
+$ ./raBWA --genome_size 40
+Using 16 threads
+nG=40 (0 M, 0 G)
+Method: 11
+Genome=21221120132212203210223002310120223300234200000006400000001619000000239239239239239239239239239239239
+Rand genome 0.0 s
+HASH 0.0 s
+radix-256H sort 0.0 s
+Restoring hash values in GI (not necessary)
+Quick Validation, checking that the hash values are ordered
+GI[0].pos = 36
+Running full validation, might take some time...
+        1=(       36)0023$
+        2=(       23)00231012022330023$
+        3=(       28)012022330023$
+        4=(        7)013221220321022300231012022330023$
+        5=(       19)022300231012022330023$
+        6=(       31)022330023$
+        7=(       37)023$
+         ...
+       34=(       39)3$
+       35=(       35)30023$
+       36=(       22)300231012022330023$
+       37=(       26)31012022330023$
+       38=(       16)321022300231012022330023$
+       39=(        9)3221220321022300231012022330023$
+       40=(       34)330023$
+BWT
+In:  2122112013221220321022300231012022330023$
+Out: 333121200232210220112322$1130002022322012
+Everything took 0 s
+```
+
+</details>
+
+
 ## Notes/links
 
 - Most methods are designed to work with u64 but could of course be
@@ -456,3 +520,7 @@ available from
 can be found at [https://github.com/vigna/sux-rs]
 
 [^4]: V. Mäkinen, D. Belazzougui, F. Cunial, and A. I. Tomescu, Genome-Scale Algorithm Design: Bioinformatics in the Era of High-Throughput Sequencing, 2nd ed. Cambridge: Cambridge University Press, 2023. [doi:10.1017/9781009341257](https://doi.org/10.1017/9781009341257)
+
+It would be fun to add:
+- Roaring bitmaps (similarities to the rank and select structures!).
+- HyperLogLog

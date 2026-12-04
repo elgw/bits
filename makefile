@@ -46,6 +46,8 @@ util.o
 
 SRCDIR=src/
 
+all: raBWA bits
+
 bits: test/bits.c $(OBJECTS)
 	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
@@ -54,3 +56,11 @@ bits: test/bits.c $(OBJECTS)
 
 clean:
 	rm -rf *.o bits
+
+raCFLAGS=$(CFLAGS)
+raCFLAGS+=-fopenmp
+raLDFLAGS=$(LDFLAGS)
+raLDFLAGS+=-lm
+
+raBWA: src/raBWA.c
+	$(CC) $(raCFLAGS) src/raBWA.c $(raLDFLAGS) -o raBWA
