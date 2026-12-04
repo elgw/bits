@@ -414,7 +414,8 @@ genome with 4 bits per bp instead of 8 would give $`(0.5 +
 12)n`$. With in-place radix sort it would go down to $`6.5n`$.
 
 The program is just a toy and does not even allow you to specify a
-fasta file to run on (it uses randomly generated data).
+fasta file to run on (it uses randomly generated data). Also the last
+symbol of the input sequence can't be 0... (TODO).
 
 Timings
 
@@ -430,7 +431,7 @@ Timings
 <details><summary>Example output</summary>
 
 ``` shell
-$ make OPT=1 raBWA
+$ make -B OPT=1 raBWA
 $ ./raBWA --genome_size 40
 Using 16 threads
 nG=40 (0 M, 0 G)

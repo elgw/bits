@@ -79,6 +79,8 @@ static u8 * test_genome_new(u32 n){
             assert(G[kk] < 4);
         }
     }
+    G[n-1] = 1; // Yeah, need to fix the boundary conditions, can go into infinite recursion
+    // if the last element is 0
     G[n] = 42; // Important--end marker (or we could just do some book keeping)
     return G;
 }
@@ -569,7 +571,15 @@ radix_sortH(gel * G, u32 nG,
     if(nG < 2){
         return;
     }
-
+    #if 0
+    printf("recursion_level=%d, nG=%u\n", recursion_level, nG);
+    if(nG == 2){
+        for(u32 kk = 0; kk < nG; kk++){
+            printf("G[%u].pos = %u G[%u].value = %u\n", kk, G[kk].pos, kk, G[kk].hash);
+        }
+    }
+    #endif
+    assert(recursion_level < n_total);
     // If we have used up all the 32-bits of the hash values,
     // Grab the next pre-calculated 32-bits from H
     if(pattern_level*radixH_bits > 32){
@@ -790,8 +800,9 @@ static config * config_new_from_args(int argc, char ** argv){
         {"help", no_argument, NULL, 'h'},
         {NULL, 0, NULL, 0}};
     int ch;
+    opterr = 0;
     while((ch = getopt_long(argc, argv,
-                            "g:hVv:",
+                            ":g:hVv:",
                             longopts, NULL)) != -1)
     {
         switch(ch){
@@ -807,6 +818,14 @@ static config * config_new_from_args(int argc, char ** argv){
         case 'h':
             help();
             exit(EXIT_SUCCESS);
+            break;
+        case ':':
+            printf("Missing argument to %s\n", argv[optind-1]);
+            exit(EXIT_FAILURE);
+            break;
+        case '?':
+            printf("Don't understand %s\n", argv[optind-1]);
+            exit(EXIT_FAILURE);
             break;
         }
     }
@@ -922,6 +941,7 @@ int main(int argc, char ** argv){
     }
 
     if(method == 11){
+        printf("..."); fflush(stdout);
         atime_get(&t0);
         // Note: will change GI.hash
         radix_sortH(GI, nG, nG,
