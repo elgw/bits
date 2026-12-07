@@ -17,6 +17,7 @@
 
 
 typedef int64_t i64;
+typedef uint16_t u16;
 typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -45,16 +46,20 @@ typedef struct {
     u32 pos;
 } gel; // Genomic ELement
 
-static u8 * test_genome_new(u32 n){
+static u8 * test_genome_new(u32 n, u16 seed_value){
     u8 * G = malloc(n+1);
 
-#pragma omp parallel
+    // Need a seed strategy to run this in parallel to avoid
+    // repeated sequences.
+    //#pragma omp parallel
     {
         struct drand48_data rbuffer = {0};
-        unsigned short seed[3] = {0};
-        seed[0] = (u8) (omp_get_thread_num() % 256);
-        seed[1] = (u8) (omp_get_thread_num() % 256);
-        seed[2] = (u8) (time(NULL) % 256);
+        u16 seed[3] = {0};
+
+        seed_value = (u16) (((int) seed_value + omp_get_thread_num()) % 65536);
+        seed[0] = seed_value;
+        seed[1] = seed_value;
+        seed[2] = seed_value;
         seed48_r(seed, &rbuffer);
         long r;
 
@@ -67,7 +72,7 @@ static u8 * test_genome_new(u32 n){
         }
         lrand48_r(&rbuffer, &r);
         for(i64 kk = k0; kk < k1; kk++){
-            int s = kk % 16;
+            int s = (int) kk % 16;
             if(s == 0){
                 lrand48_r(&rbuffer, &r);
             }
@@ -79,8 +84,6 @@ static u8 * test_genome_new(u32 n){
             assert(G[kk] < 4);
         }
     }
-    G[n-1] = 1; // Yeah, need to fix the boundary conditions, can go into infinite recursion
-    // if the last element is 0
     G[n] = 42; // Important--end marker (or we could just do some book keeping)
     return G;
 }
@@ -103,6 +106,7 @@ static u32 hash_end(u8 * G)
     int found_end = 0;
     for(u32 kk = 0; kk < 16; kk++){
         h *= 4;
+
         if(found_end == 0){
             if(G[kk] == 42){
                 found_end = 1;
@@ -117,6 +121,7 @@ static u32 hash_end(u8 * G)
 
 static void GI_p_hash(gel * GI, u8 * G, u32 nG)
 {
+
 #pragma omp parallel
     {
         const u32 tid = (u32) omp_get_thread_num();
@@ -134,6 +139,8 @@ static void GI_p_hash(gel * GI, u8 * G, u32 nG)
             h += G[kk+15];
             assert(G[kk] < 4);
             GI[kk].hash = h;
+            assert(hash(G+kk) == GI[kk].hash);
+            assert(hash_end(G+kk) == GI[kk].hash);
             //if(tid==0){printf("%u vs %u\n", hash(G+kk), h);}
         }
     }
@@ -172,14 +179,10 @@ static void show_BWA(gel * GI, u8 * G, u32 nG)
         for(u32 kk = 0; kk < nShow; kk++)
         {
             char v = '?';
-            if(kk == 0){
-                v = '0' + G[nG-1];
-            } else {
-                u32 pos = GI[kk-1].pos;
-                v = '$';
-                if(pos != 0){
-                    v = '0' + G[pos-1];
-                }
+            u32 pos = GI[kk].pos;
+            v = '$';
+            if(pos != 0){
+                v = (char) ('0' + G[pos-1]);
             }
             printf("%c", v);
         }
@@ -188,6 +191,13 @@ static void show_BWA(gel * GI, u8 * G, u32 nG)
         }
         printf("\n");
     }
+#if 0
+    printf("Pos: ");
+    for(u32 kk = 0; kk < nShow; kk++){
+        printf("%u, ", GI[kk].pos);
+    }
+    printf("\n");
+#endif
     return;
 }
 
@@ -235,22 +245,24 @@ static int gel_cmp_str(const void * _A, const void *_B, void * _G)
     gel * B = (gel*) _B;
     u8 * S1 = G + A->pos;
     u8 * S2 = G + B->pos;
-    return memcmp(S1, S2, 16);
-
-    int cmp = memcmp(S1, S2, 16);
     for(int kk = 0; kk < 16; kk++){
-        printf("%u", S1[kk]);
+        if(S1[kk] == 42){
+            return -1;
+        }
+        if(S2[kk] == 42){
+            return 1;
+        }
+        if(S1[kk] < S2[kk]){
+            return -1;
+        }
+        if(S1[kk] > S2[kk]){
+            return 1;
+        }
+        if(S1[kk] == S2[kk]){
+            return 0;
+        }
     }
-    if(cmp < 0){ printf(" < "); }
-    if(cmp == 0){ printf(" = "); }
-    if(cmp > 0){ printf(" > "); }
-
-    for(int kk = 0; kk < 16; kk++){
-        printf("%u", S2[kk]);
-    }
-    printf("\n");
-
-    return cmp;
+    return 0;
 }
 
 
@@ -275,6 +287,7 @@ static void histogram2(const gel * G, const u32 nG,
 
         for(u32 kk = k0; kk < k1; kk++){
             u32 bin = (G[kk].hash & mask) >> sh;
+            //printf("%08x %08x %08x\n", G[kk].hash, mask, (G[kk].hash & mask) >> sh);
             assert(bin < radix);
             bs[bin]++;
         }
@@ -553,7 +566,7 @@ static void rsort1p(gel * G1, gel * G2, u32 nG, u32 * bin_start, u32 * bin_write
 // Should be called with recursion_level = 1, pattern_level = 1 and hash_level = 0
 static void
 radix_sortH(gel * G, u32 nG,
-            const i64 n_total,
+            const i64 n_genome,
             int recursion_level,
             int pattern_level,
             int hash_level,
@@ -571,26 +584,53 @@ radix_sortH(gel * G, u32 nG,
     if(nG < 2){
         return;
     }
-    #if 0
-    printf("recursion_level=%d, nG=%u\n", recursion_level, nG);
-    if(nG == 2){
+
+
+#if 0
+    printf("r_level=%d, p_level=%d, nG=%u\n", recursion_level, pattern_level, nG);
+    if(nG < 4){
         for(u32 kk = 0; kk < nG; kk++){
-            printf("G[%u].pos = %u G[%u].value = %u\n", kk, G[kk].pos, kk, G[kk].hash);
+            printf("G[%u].pos = %u G[%u].value = 0x%08x\n", kk, G[kk].pos, kk, G[kk].hash);
         }
     }
-    #endif
-    assert(recursion_level < n_total);
+    if(nG == 2)
+    {
+        u32 dpos = 0;
+        while(1){
+            printf("%u:%u ", genome[G[0].pos+dpos], genome[G[1].pos+dpos+dpos]);
+            if(genome[G[0].pos+dpos] != genome[G[1].pos+dpos]){
+                printf("different at pos %u (%u vs %u)\n", dpos,
+                       genome[G[0].pos+dpos], genome[G[1].pos+dpos]);
+                break;
+            }
+            dpos++;
+        }
+        if((recursion_level-1)*2 > 80+dpos){
+            printf("We missed something cap\n");
+            exit(EXIT_FAILURE);
+        }
+    }
+#endif
+    assert(recursion_level < n_genome/8);
     // If we have used up all the 32-bits of the hash values,
     // Grab the next pre-calculated 32-bits from H
     if(pattern_level*radixH_bits > 32){
         hash_level++;
+        //assert(hash_level + 1 <= (int) nG/16);
         pattern_level = 1;
 
         for(u32 kk = 0; kk < nG; kk++){
             u32 p = G[kk].pos + 16*(u32) hash_level;
-            if(p < n_total) {
+            if(p <= n_genome) {
                 G[kk].hash = H[p];
-                assert(G[kk].hash == hash(genome+p));
+#if 0
+                if(G[kk].hash != hash_end(genome+p)){
+                    printf("hash_level=%u\n", hash_level);
+                    printf("G[%u] = %u\n", kk, G[kk].hash);
+                    printf("hash(G+%u) = %u\n", p, hash_end(genome+p));
+                    assert(0);
+                }
+#endif
             } else {
                 G[kk].hash = 0;
             }
@@ -599,24 +639,27 @@ radix_sortH(gel * G, u32 nG,
 
     // We are not working in-place and need an extra workspace.
     gel * G2 = malloc(nG*sizeof(gel));
+#if 0
+    u32 * bin_start = calloc(radixH, sizeof(u32));
+    u32 * bin_write = calloc(radixH, sizeof(u32));
+#else
     u32 bin_start[radixH] = {0};
     u32 bin_write[radixH] = {0};
+#endif
 
     if(recursion_level == -1){ // 100M 4.3 s 1G: 30s
         // An attempt to also do the first level in parallel,
         // got broken at some point but would be faster to use ...
-        assert(n_total == nG);
+
         rsort1p(G, G2, nG, bin_start, bin_write);
         memcpy(G, G2, nG*sizeof(gel));
         free(G2);
     } else { // 100M 4.7 s 1G: 35 s
         u32 sh = 32 - 8*(u32) pattern_level; // the bit shift
-        u32 mask = ((u32) -1) << sh; // and the mask to grab the subset of the hash value
-        mask /= (u32) pow(radixH, pattern_level-1);
-
+        u32 mask = 255 << sh; // and the mask to grab the subset of the hash value
+        //printf("%03u mask=0x%08x\n", recursion_level, mask);
         u32 bin_size[radixH] = {0};
         atime t0, t1;
-
 
         if(recursion_level == 1){atime_get(&t0);}
         //histogram1(G, nG, bin_size, radix, mask, sh); // 0.64 s for 1G
@@ -625,6 +668,13 @@ radix_sortH(gel * G, u32 nG,
         if(recursion_level == 1 && 0){
             atime_get(&t1);
             printf("  histogram at ground level: %.3e s\n", atime_delta(&t0, &t1));
+            u32 n_empty = 0;
+            for(int kk = 0; kk < 256; kk++){
+                if(bin_size[kk] == 0){
+                    n_empty++;
+                }
+            }
+            printf("   n empty: %u\n", n_empty);
         }
 
         for(int kk = 1; kk < radixH; kk++){
@@ -649,16 +699,32 @@ radix_sortH(gel * G, u32 nG,
         free(G2);
     }
 
+#if 0
+    if(recursion_level == 1){
+        for(int bb = 0; bb < radixH; bb++){
+            printf("%d: %u -- %u\n", bb, bin_start[bb], bin_write[bb]);
+        }
+        printf("\n");
+    }
+#endif
+
     // Recursively sort all the sub bins
 #pragma omp parallel for
     for(int bb = 0; bb < radixH; bb++){
         if(bin_write[bb] > bin_start[bb] + 1 ){ // To avoid the trailing function calls
+            if(recursion_level == 1){
+                //printf("Entering %d: %u -- %u\n", bb, bin_start[bb], bin_write[bb]);
+            }
             radix_sortH(G + bin_start[bb], bin_write[bb]-bin_start[bb],
-                        n_total,
+                        n_genome,
                         recursion_level+1, pattern_level+1, hash_level,
                         H);
         }
     }
+#if 0
+    free(bin_start);
+    free(bin_write);
+#endif
     return;
 }
 
@@ -729,35 +795,49 @@ static int cmp_str(u8 * S1, u8 * S2){
     return 0;
 }
 
-static void full_validation(gel * GI, u32 nG, u8 * G){
+static void GI_print(gel * GI, u32 nG, u8 * G, int validate){
+
     u32 nprint = 7;
-    if(nprint > nG){
-        nprint = nG;
-    }
-    for(u32 kk = 0; kk < nprint; kk++){
-        printf("%9u=(%9u)", kk+1, GI[kk].pos);
-        assert(GI[kk].pos < nG);
-        print_kmer(G + GI[kk].pos);
-    }
-    printf("         ...\n");
-    u32 start = 0;
-    if(nG > nprint){
-        start = nG-nprint;
-    }
-    for(u32 kk = start; kk < nG; kk++){
-        printf("%9u=(%9u)", kk+1, GI[kk].pos);
-        print_kmer(G + GI[kk].pos);
+    if(nprint+1 > nG){
+        nprint = nG+1;
     }
 
-    for(u32 kk = 1; kk < nG; kk++){
-        assert(GI[kk-1].pos != GI[kk].pos);
-        u8 * S1 = G + GI[kk-1].pos;
-        u8 * S2 = G + GI[kk].pos;
-        if(cmp_str(S1, S2) > 0){
-            printf("FAIL! POS %u (%u) vs %u (%u))\n", kk, GI[kk].pos, kk+1, GI[kk+1].pos);
-            print_kmer(S1);
-            print_kmer(S2);
-            exit(EXIT_FAILURE);
+    if(nG > 2*nprint){
+
+        for(u32 kk = 0; kk < nprint; kk++){
+            printf("%9u=(%9u) 0x%08x ", kk+1, GI[kk].pos, GI[kk].hash);
+            assert(GI[kk].pos <= nG);
+            print_kmer(G + GI[kk].pos);
+        }
+        printf("         ...\n");
+        u32 start = 0;
+        if(nG > nprint){
+            start = nG-nprint;
+        }
+        for(u32 kk = start; kk < nG; kk++){
+            printf("%9u=(%9u) 0x%08x ", kk+1, GI[kk].pos, GI[kk].hash);
+            print_kmer(G + GI[kk].pos);
+        }
+    } else {
+        for(u32 kk = 0; kk <= nG; kk++){
+            printf("%9u=(%9u) 0x%08x ", kk+1, GI[kk].pos, GI[kk].hash);
+            assert(GI[kk].pos <= nG);
+            print_kmer(G + GI[kk].pos);
+        }
+    }
+    if(validate){
+        for(u32 kk = 1; kk < nG; kk++){
+            assert(GI[kk-1].pos != GI[kk].pos);
+            u8 * S1 = G + GI[kk-1].pos;
+            u8 * S2 = G + GI[kk].pos;
+            if(cmp_str(S1, S2) > 0){
+                printf("Validation failed\n");
+                printf("POS %u (G+%u) <= %u (G+%u))\n", kk, GI[kk].pos, kk+1, GI[kk+1].pos);
+                print_kmer(S1);
+                printf("    Is before \n");
+                print_kmer(S2);
+                exit(EXIT_FAILURE);
+            }
         }
     }
 }
@@ -767,6 +847,7 @@ typedef struct {
     int method;
     int verbose;
     int validate;
+    u16 seed;
 } config;
 
 static config * config_new(void){
@@ -775,6 +856,7 @@ static config * config_new(void){
     conf->verbose = 1;
     conf->validate = 1;
     conf->method = 11;
+    conf->seed = (u16) (time(NULL) % 65536);
     return conf;
 }
 
@@ -788,6 +870,8 @@ static void help(void){
            "Skip validation\n");
     printf("--help\n\t"
            "Show this message\n");
+    printf("--seed\n\t"
+           "seed value for sequence generation\n");
     return;
 }
 
@@ -797,12 +881,14 @@ static config * config_new_from_args(int argc, char ** argv){
         {"verbose", required_argument, NULL, 'v'},
         {"genome_size", required_argument, NULL, 'g'},
         {"no_validate",    no_argument, NULL, 'V'},
+        {"seed", required_argument, NULL, 's'},
         {"help", no_argument, NULL, 'h'},
+
         {NULL, 0, NULL, 0}};
     int ch;
     opterr = 0;
     while((ch = getopt_long(argc, argv,
-                            ":g:hVv:",
+                            ":g:hVv:s:",
                             longopts, NULL)) != -1)
     {
         switch(ch){
@@ -811,6 +897,9 @@ static config * config_new_from_args(int argc, char ** argv){
             break;
         case 'g':
             conf->nG = (u32) atol(optarg);
+            break;
+        case 's':
+            conf->seed = (u16) (atol(optarg) % 65536);
             break;
         case 'V':
             conf->validate = 0;
@@ -838,6 +927,7 @@ static void config_print(const config * conf){
     u32 nG = conf->nG;
     printf("nG=%u (%u M, %u G)\n", nG, nG/1000000, nG/1000000000);
     printf("Method: %d\n", conf->method);
+    printf("Seed: %u\n", conf->seed);
     if(conf->verbose > 1){
         printf("Verbose: %d\n", conf->verbose);
     }
@@ -845,6 +935,88 @@ static void config_print(const config * conf){
 
 static void config_free(config * conf){
     free(conf);
+}
+
+
+// Move elements to their final position, starting from the end.  In
+// most cases only the last element representing '$' will be moved to
+// the beginning. As long as the genome ends with 0, elements are
+// moved to the front.  Assumes that GI is newly initialized
+//
+// Returns the first element of GI that needs to be sorted
+u32 sort_tail(gel * GI, u32 nG, u8 * G){
+    // First we move the last element and put it first
+    assert(GI[0].pos == 0);
+    assert(GI[nG/2].pos == nG/2);
+    assert(GI[nG].pos == nG);
+
+    u32 first = 0;
+    u32 pos = nG;
+
+    gel t = GI[0];
+    GI[0] = GI[nG];
+    GI[nG] = t;
+    first++;
+    pos--;
+
+    while(G[pos] == 0 && pos > first){
+        t = GI[first];
+        GI[first] = GI[pos];
+        GI[pos] = t;
+        first++;
+        pos--;
+    }
+    printf("First = %u/%u\n", first, nG);
+    return first;
+}
+
+
+// Returns an array with nG+1 gels
+static gel * GI_init(u8 * G, u32 nG)
+{
+    // pos = nG <=> the '$' marker
+    // +1 on size for the end marker, denoted '$' or '#' in the litterature.
+    gel * GI = malloc((nG+1)*sizeof(gel));
+    for(u32 kk = 0; kk <= nG; kk++){
+        GI[kk].pos = kk;
+    }
+
+    // Hash all 16-mers
+    if(nG > 15){
+        GI_p_hash(GI, G, nG-15);
+    }
+
+    if(nG > 16){
+        assert(hash(G) == hash_end(G));
+    }
+
+    // Hash the remaining incomplete k-mers, i.e. < 16 long
+    {
+        u32 start = 0;
+        if(nG > 15){
+            start = nG-16;
+        }
+        for(u32 kk = start; kk <= nG; kk++){
+            GI[kk].hash = hash_end(G+kk);
+            GI[kk].pos = kk;
+        }
+    }
+
+    return GI;
+}
+
+static void genome_print(u8 * G, u32 nG){
+    printf("Genome=");
+    for(u32 kk = 0; kk < u32_min(nG,75); kk++){
+        printf("%u", G[kk]);
+    }
+    if(nG > 75){
+        if(nG > 75){ printf("...");}
+        for(u32 kk = nG-20; kk < nG; kk++){
+            printf("%u", G[kk]);
+        }
+    }
+    printf("\n");
 }
 
 int main(int argc, char ** argv){
@@ -867,54 +1039,28 @@ int main(int argc, char ** argv){
     atime t0, t1, tstart, tend;
     atime_get(&tstart);
     atime_get(&t0);
-    u8 * G = test_genome_new(nG);
+    u8 * G = test_genome_new(nG, conf->seed);
+    genome_print(G, nG);
+
     genome = G;
-    printf("Genome=");
-    for(u32 kk = 0; kk < u32_min(nG,75); kk++){
-        printf("%u", G[kk]);
-    }
-    if(nG > 75){ printf("...");}
-    printf("\n");
+
     atime_get(&t1);
     printf("Rand genome %.1f s\n", atime_delta(&t0, &t1));
 
-    gel * GI = malloc(nG*sizeof(gel));
-    for(u32 kk = 0; kk < nG; kk++){
-        GI[kk].pos = kk;
-    }
-    // 1G: 1.3 s, 3G: 3.1s
-    if(nG >= 16){
-        atime_get(&t0);
-        GI_p_hash(GI, G, nG-15);
-        atime_get(&t1);
-        printf("HASH %.1f s\n", atime_delta(&t0, &t1));
-    }
-    if(nG > 16){
-        assert(hash(G) == hash_end(G));
-    }
-
-    {
-        u32 start = 0;
-        if(nG > 15){
-            start = nG-15;
-        }
-        for(u32 kk = start; kk < nG; kk++){
-            GI[kk].hash = hash_end(G+kk);
-            GI[kk].pos = kk;
-        }
-    }
+    atime_get(&t0);
+    gel * GI = GI_init(G, nG);
+    atime_get(&t1);
+    printf("Initialization/HASH %.1f s\n", atime_delta(&t0, &t1));
 
     // Store original HASH values
     // so that we later on can shift this thing without re-hashing
-    u32 * H = calloc(nG, sizeof(u32));
-    for(i64 kk = 0; kk < nG; kk++){
+    u32 * H = calloc(nG+1, sizeof(u32));
+    for(i64 kk = 0; kk <= nG; kk++){
         H[kk] = GI[kk].hash;
     }
 
-
-
     if(method == 7){
-        gel * G2 = malloc(nG*sizeof(gel));
+        gel * G2 = malloc((nG+1)*sizeof(gel));
         atime_get(&t0);
         two_merge(GI, nG/2,
                   GI+nG/2, nG-nG/2,
@@ -932,7 +1078,11 @@ int main(int argc, char ** argv){
         printf("qsort %.1f s\n", atime_delta(&t0, &t1));
     }
 
-    // The main thing
+    // Split GI into what is already sorted and what needs to be sorted
+    u32 startpos = sort_tail(GI, nG, G);
+
+    GI_print(GI, nG, G, 0);
+
     if(method == 1) {
         atime_get(&t0);
         radix_sort(GI, nG, 1);
@@ -944,7 +1094,8 @@ int main(int argc, char ** argv){
         printf("..."); fflush(stdout);
         atime_get(&t0);
         // Note: will change GI.hash
-        radix_sortH(GI, nG, nG,
+        radix_sortH(GI+startpos, nG+1-startpos,
+                    nG+1, // +1 since we also allow the '$'
                     1, // recursion level
                     1, // pattern level
                     0, // hash level
@@ -953,7 +1104,7 @@ int main(int argc, char ** argv){
         printf("radix-256H sort %.1f s\n", atime_delta(&t0, &t1));
         // This is only needed for the quick validation ...
         printf("Restoring hash values in GI (not necessary)\n");
-        for(u32 kk = 0 ; kk < nG ; kk++){
+        for(u32 kk = 0 ; kk <= nG ; kk++){
             GI[kk].hash = H[GI[kk].pos];
         }
         GI_fully_sorted = 1;
@@ -977,18 +1128,20 @@ int main(int argc, char ** argv){
     // To build a prefix index we need to sort all the way ...
     if(method != 2 && method != 4){
         printf("Quick Validation, checking that the hash values are ordered\n");
-        u8 * V = calloc(nG, sizeof(u8));
+        u8 * V = calloc(nG+1, sizeof(u8));
         printf("GI[0].pos = %u\n", GI[0].pos);
-        assert(GI[0].pos < nG);
+        assert(GI[0].pos <= nG); // the first elements might have the same hash value
 
         V[GI[0].pos] = 1;
-        for(u32 kk = 1; kk < nG; kk++){
+        for(u32 kk = 1; kk <= nG; kk++){
             V[GI[kk].pos]++;
             if(GI[kk-1].hash > GI[kk].hash){
                 printf("Verification failed (kk=%u)\n", kk);
+                printf("GI[%u].hash = %u\n", kk-1, GI[kk-1].hash);
+                printf("GI[%u].hash = %u\n", kk, GI[kk].hash);
             }
         }
-        for(u32 kk = 0; kk < nG; kk++){
+        for(u32 kk = 0; kk <= nG; kk++){
             if(V[kk] != 1){
                 printf("pos %u found %u times (expected exactly 1)\n", kk, V[kk]);
                 exit(EXIT_FAILURE);
@@ -1009,7 +1162,7 @@ int main(int argc, char ** argv){
     if(conf->validate){
         printf("Running full validation, might take some time...\n");
         if(GI_fully_sorted){
-            full_validation(GI, nG, G);
+            GI_print(GI, nG, G, 1);
         }
     }
 

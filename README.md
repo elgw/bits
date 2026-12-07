@@ -414,19 +414,22 @@ genome with 4 bits per bp instead of 8 would give $`(0.5 +
 12)n`$. With in-place radix sort it would go down to $`6.5n`$.
 
 The program is just a toy and does not even allow you to specify a
-fasta file to run on (it uses randomly generated data). Also the last
-symbol of the input sequence can't be 0... (TODO).
+fasta file to run on (it uses randomly generated data). Performance is
+expected do drop quickly if there are long repeated sub sequences
+(unless the stack overflows first).
 
 Timings
 
 | Genome size | raBWA [s] |
 |-------------|-----------|
-| 10M         | 2.2       |
-| 20M         | 5.5       |
-| 100M        | 17        |
-| 200M        | 23        |
-| 1G          | 111       |
-| 2G          | 370       |
+| 10 M        | 1         |
+| 100 M       | 5         |
+| 200 M       | 7         |
+| 400 M       | 13        |
+| 800 M       | 31        |
+| 1600 M      | 89        |
+
+Not sure if it worthwhile to proceed further.
 
 <details><summary>Example output</summary>
 
